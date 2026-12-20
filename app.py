@@ -1,77 +1,82 @@
-from flask import Flask
-from ask_sdk_core.skill_builder import SkillBuilder
-from ask_sdk_core.dispatch_components import AbstractRequestHandler, AbstractExceptionHandler
-from ask_sdk_core.utils import is_request_type, is_intent_name
-from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
+from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-class LaunchRequestHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return is_request_type("LaunchRequest")(handler_input)
-
-    def handle(self, handler_input):
-        fala = "Luz noturna ativada. Por quantos minutos ou segundos você quer deixar acesa?"
-        return handler_input.response_builder.speak(fala).ask(fala).response
-
-class AcenderLuzIntentHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return is_intent_name("AcenderLuzIntent")(handler_input)
-
-    def handle(self, handler_input):
-        slots = handler_input.request_envelope.request.intent.slots
-        total_segundos = 30
-        texto_tempo = "30 segundos"
-
-        if "segundos" in slots and slots["segundos"].value:
-            seg = int(slots["segundos"].value)
-            total_segundos = seg
-            texto_tempo = f"{seg} segundos"
-        elif "minutos" in slots and slots["minutos"].value:
-            minu = int(slots["minutos"].value)
-            total_segundos = minu * 60
-            texto_tempo = f"{minu} minutos"
-
-        if total_segundos > 600:
-            total_segundos = 600
-            texto_tempo = "10 minutos"
-
-        blocos_10s = total_segundos // 10
-        resto = total_segundos % 10
-        pausas = '<break time="10s"/>' * blocos_10s
-        if resto > 0:
-            pausas += f'<break time="{resto}s"/>'
-
-        fala = f"Ligando luz por {texto_tempo}.{pausas}Tempo encerrado."
-        return handler_input.response_builder.speak(fala).set_should_end_session(True).response
-
-class CancelOrStopIntentHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return (is_intent_name("AMAZON.CancelIntent")(handler_input) or
-                is_intent_name("AMAZON.StopIntent")(handler_input))
-
-    def handle(self, handler_input):
-        return handler_input.response_builder.speak("Luz noturna desligada.").set_should_end_session(True).response
-
-class CatchAllExceptionHandler(AbstractExceptionHandler):
-    def can_handle(self, handler_input, exception):
-        return True
-
-    def handle(self, handler_input, exception):
-        return handler_input.response_builder.speak("Não entendi. Tente dizer: acender por 30 segundos.").ask("Tente dizer: acender por 30 segundos.").response
-
-sb = SkillBuilder()
-sb.add_request_handler(LaunchRequestHandler())
-sb.add_request_handler(AcenderLuzIntentHandler())
-sb.add_request_handler(CancelOrStopIntentHandler())
-sb.add_exception_handler(CatchAllExceptionHandler())
-
-handler = WebserviceSkillHandler(skill=sb.create(), verify_signature=False, verify_timestamp=False)
+def criar_resposta(texto, encerrar=True, reprompt=None):
+    resp = {
+        "version": "1.0",
+        "response": {
+            "outputSpeech": {
+                "type": "SSML",
+                "ssml": f"<speak>{texto}</speak>"
+            },
+            "shouldEndSession": encerrar
+        }
+    }
+    if reprompt:
+        resp["response"]["reprompt"] = {
+            "outputSpeech": {
+                "type": "SSML",
+                "ssml": f"<speak>{reprompt}</speak>"
+            }
+        }
+    return jsonify(resp)
 
 @app.route("/", methods=["POST"])
-def invoke_skill():
-    from flask import request
-    return handler.verify_request_and_dispatch(request.headers, request.data.decode("utf-8"))
+def alexa_webhook():
+    data = request.get_json(silent=True) or {}
+    req = data.get("request", {})
+    req_type = req.get("type")
+
+    # Quando você diz "Alexa, abrir luz noturna"
+    if req_type == "LaunchRequest":
+        fala = "Luz noturna ativada. Por quantos minutos ou segundos você quer deixar acesa?"
+        return criar_resposta(fala, encerrar=False, reprompt=fala)
+
+    # Quando você diz um comando
+    if req_type == "IntentRequest":
+        intent = req.get("intent", {})
+        nome_intent = intent.get("name")
+        slots = intent.get("slots", {})
+
+        if nome_intent == "AcenderLuzIntent":
+            total_segundos = 30
+            texto_tempo = "30 segundos"
+
+            seg_val = slots.get("segundos", {}).get("value")
+            min_val = slots.get("minutos", {}).get("value")
+
+            if seg_val:
+                seg = int(seg_val)
+                total_segundos = seg
+                texto_tempo = f"{seg} segundos"
+            elif min_val:
+                minu = int(min_val)
+                total_segundos = minu * 60
+                texto_tempo = f"{minu} minutos"
+
+            # Limite de 10 minutos para não estourar o timeout da Amazon
+            if total_segundos > 600:
+                total_segundos = 600
+                texto_tempo = "10 minutos"
+
+            blocos_10s = total_segundos // 10
+            resto = total_segundos % 10
+            pausas = '<break time="10s"/>' * blocos_10s
+            if resto > 0:
+                pausas += f'<break time="{resto}s"/>'
+
+            fala = f"Ligando luz por {texto_tempo}.{pausas}Tempo encerrado."
+            return criar_resposta(fala, encerrar=True)
+
+        if nome_intent in ("AMAZON.StopIntent", "AMAZON.CancelIntent"):
+            return criar_resposta("Luz noturna desligada.", encerrar=True)
+
+    return criar_resposta("Não entendi. Tente dizer: acender por 30 segundos.", encerrar=False)
+
+@app.route("/", methods=["GET"])
+def status():
+    return "Luz Noturna online!"
 
 if __name__ == "__main__":
     app.run(port=5000)
