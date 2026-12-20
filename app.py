@@ -40,32 +40,18 @@ def alexa_webhook():
         slots = intent.get("slots", {})
 
         if nome_intent == "AcenderLuzIntent":
-            total_segundos = 30
             texto_tempo = "30 segundos"
 
             seg_val = slots.get("segundos", {}).get("value")
             min_val = slots.get("minutos", {}).get("value")
 
             if seg_val:
-                seg = int(seg_val)
-                total_segundos = seg
-                texto_tempo = f"{seg} segundos"
+                texto_tempo = f"{int(seg_val)} segundos"
             elif min_val:
-                minu = int(min_val)
-                total_segundos = minu * 60
-                texto_tempo = f"{minu} minutos"
+                texto_tempo = f"{int(min_val)} minutos"
 
-            # Limite de 10 minutos para não estourar o timeout da Amazon
-            if total_segundos > 600:
-                total_segundos = 600
-                texto_tempo = "10 minutos"
-
-            blocos_10s = total_segundos // 10
-            resto = total_segundos % 10
-            pausas = '<break time="10s"/>' * blocos_10s
-            if resto > 0:
-                pausas += f'<break time="{resto}s"/>'
-
+            # Apenas uma pausa de 10s para não estourar o limite do SSML da Amazon
+            pausas = '<break time="10s"/>'
             fala = f"Ligando luz por {texto_tempo}.{pausas}Tempo encerrado."
             return criar_resposta(fala, encerrar=True)
 
